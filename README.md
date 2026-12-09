@@ -19,14 +19,6 @@ This new version, Drumpad 2.0, is built using the Vue 3 framework with TypeScrip
 
 ---
 
-## Type Support for `.vue` Imports in TS
-
-TypeScript cannot handle type information for `.vue` imports by default, so we replace the `tsc` CLI with `vue-tsc` for type checking. In editors, we need [Volar](https://marketplace.visualstudio.com/items?itemName=Vue.volar) to make the TypeScript language service aware of `.vue` types.
-
-## Customize configuration
-
-See [Vite Configuration Reference](https://vite.dev/config/).
-
 A modern drum pad application built with Vue 3, TypeScript, and Vite. Features a numpad-style layout, metronome, recording, separate volume controls, multiple themes, and PWA install/offline support.
 
 ## Features
@@ -34,14 +26,16 @@ A modern drum pad application built with Vue 3, TypeScript, and Vite. Features a
 - 🥁 **9 drum sounds** — Each with 3 variants for realistic playing
 - 🎵 **Web Audio engine** — Low-latency playback via the Web Audio API
 - ⏱️ **Metronome** — Adjustable BPM (`/` and `*`, hold to step faster), visual beat bar, Space to start/stop
-- 📹 **Recording & playback** — Record beats; playback starts at your first hit (leading silence is trimmed)
+- 📹 **Recording & playback** — Record beats; playback starts at your first hit (leading silence is trimmed). Optional one-bar **count-in**, **loop** playback, **tap tempo**
+- 📤 **Export & share** — Download a recording as a **WAV** file, or copy a **share link** that recreates it
+- ⚡ **Latency-tuned** — Sample lead-in silence is trimmed at load, pads fire on press (`pointerdown`), key auto-repeat is ignored, and playback is scheduled on the audio clock
 - ⌨️ **Numpad layout** — Grid mirrors a keyboard numpad; full mouse and keyboard support
 - 🎛️ **Drum modes** — Hi-hat open/closed (default closed), snare/rimshot toggles beside the grid
 - 🔊 **Volume mix** — Separate sliders for overall, metronome, and drumpad output
 - 🎨 **Themes** — Dark, light, cyber, OG, sunset, and ocean (theme-colored favicon)
 - 📱 **Responsive UI** — Works on mobile, tablet, and desktop
-- 📲 **PWA** — Install to your home screen; offline use after the first visit
-- 🚀 **Vue 3 + Pinia + TypeScript** — Persisted settings, documented codebase
+- 📲 **PWA** — Install to your home screen; offline use after the first visit; self-hosted fonts
+- 🚀 **Vue 3 + Pinia + TypeScript** — Persisted settings, documented codebase, unit tests and CI
 
 ## Project Setup
 
@@ -61,11 +55,30 @@ bun dev
 bun run build
 ```
 
-### Lint with [ESLint](https://eslint.org/)
+### Lint, format and test
 
 ```sh
-bun lint
+bun run lint          # ESLint (with --fix)
+bun run format        # Prettier (write)
+bun run test          # Vitest unit tests
+bun run lint:check && bun run format:check   # what CI runs (no writes)
 ```
+
+CI (`.github/workflows/ci.yml`) runs type-check, lint, format check, tests and a production build on every pull request.
+
+### Site URL for SEO
+
+Canonical / `og:url` / `og:image` tags, `robots.txt`'s sitemap line and `sitemap.xml` need the absolute URL of the deployed site. Set it at build time (e.g. as an environment variable in your host):
+
+```sh
+VITE_SITE_URL=https://your-domain.example bun run build
+```
+
+Without it those tags are skipped (nothing is guessed). `public/og-image.png` (1200×630) is the share preview image.
+
+### Debug console
+
+`window.__DRUMPAD_DEBUG__` (play all sounds, active voice count, `latency()` for audio output latency) is available in dev, or on the production site by adding `?debug` to the URL.
 
 ## Project Structure
 
@@ -73,15 +86,17 @@ bun lint
 src/
 ├── assets/              # Global CSS
 ├── components/          # Vue components (DrumPad, Settings, Info, …)
-├── composables/         # Shared composables (e.g. accelerating hold)
+├── composables/         # useRecorder, useMetronomeControls, accelerating hold, …
 ├── services/            # AudioService, MetronomeService, DebugService
-├── stores/              # Pinia stores (drumpad, config)
+├── stores/              # Pinia stores (drumpad facade, config)
 ├── themes/              # Theme CSS, registry, and favicon generator
-├── types/               # TypeScript types and tips
+├── types/               # TypeScript types, drum list and tips
+├── utils/               # Pure helpers (key map, WAV encoder, share links, …) + tests
 ├── App.vue
 └── main.ts
 public/
 ├── sounds/              # Drum sample MP3s
+├── og-image.png         # Social share preview (1200×630)
 ├── favicon.svg          # Default favicon (dark theme)
 ├── favicons/            # Per-theme SVG favicons (dark, light, …)
 ├── pwa-192x192.png      # PWA install icon (192×192)
@@ -104,6 +119,7 @@ public/
 | `/` / `Numpad /`         | Decrease metronome BPM (hold to repeat) |
 | `*` / `Numpad *`         | Increase metronome BPM (hold to repeat) |
 | `Space`                  | Start / stop metronome                  |
+| `T`                      | Tap tempo (tap along to set the BPM)    |
 
 Mouse clicks on pads work the same as number keys. On-screen buttons mirror record, play, clear, metronome, and BPM controls.
 
@@ -132,6 +148,11 @@ Drum mapping:
 - Stop recording with **Record** again. Timestamps are trimmed so the first drum hit is at 0 ms.
 - **Play** (`.`) starts playback from that first hit, without a long silent intro.
 - **Clear** (`Numpad Enter`) removes the recording.
+- **Count-in** (Settings, off by default) plays one bar of metronome clicks before recording starts. Skipped if the metronome is already running.
+- **Loop** (button below the pads) repeats the recording, with one beat of space between passes, until you press Play/Stop. Turning Loop off lets the current pass finish.
+- **Tap tempo** (`T` or the button) sets the metronome BPM from the spacing of your taps.
+- **Export WAV** renders the recording offline to a stereo 16-bit WAV (current volume settings applied).
+- **Share link** copies a URL ending in `#r=…` that recreates the recording and tempo for whoever opens it (up to 400 hits).
 
 ### Settings
 
@@ -140,10 +161,12 @@ Drum mapping:
 - **Drumpad volume** — Drum sample loudness (scaled by overall)
 - **Reset volume to defaults** — Sets all three sliders to 70%
 - **Theme** — Dark, light, cyber, OG, sunset, or ocean
+- **Count-in before recording** — One bar of clicks before recording starts
+- **Vibrate on pad tap** — Haptic feedback (Android; iOS Safari has no vibration API)
 
 ## Audio Setup
 
-Place samples in `public/sounds/` using this naming convention:
+Place samples in `public/sounds/` using this naming convention. Variant 1 of every sound loads first (pads become playable), variants 2–3 load in the background. Leading silence in each sample is detected and skipped automatically at load time:
 
 ```
 HIHAT_1.mp3, HIHAT_2.mp3, HIHAT_3.mp3       # Closed hi-hat

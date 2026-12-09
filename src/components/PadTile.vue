@@ -6,6 +6,7 @@
       { 'pad-tile--active': isActive, 'pad-tile--disabled': disabled },
     ]"
     :disabled="disabled"
+    :aria-label="`${drum.name} (key ${drum.keyCode})`"
     @pointerdown.prevent="handlePointerDown"
     @pointerup="$emit('release', drum.id)"
     @pointerleave="$emit('release', drum.id)"
