@@ -1,39 +1,4 @@
-/** A sample counts as "started" once it passes this fraction of its peak level. */
-const ONSET_THRESHOLD = 0.02
-/** Keep a hair of lead-in so the attack transient isn't clipped. */
-const ONSET_PREROLL_SEC = 0.001
-
-/**
- * Find how many seconds of near-silence a decoded sample starts with.
- * Drum samples exported with leading silence (20-90 ms here) would otherwise
- * make every hit feel late.
- *
- * @param buffer - Decoded audio
- * @returns Seconds to skip at the start of playback (0 if none)
- */
-function findOnsetSeconds(buffer: AudioBuffer): number {
-  const channels: Float32Array[] = []
-  for (let c = 0; c < buffer.numberOfChannels; c++) channels.push(buffer.getChannelData(c))
-
-  let peak = 0
-  for (const data of channels) {
-    for (let i = 0; i < data.length; i++) {
-      const v = Math.abs(data[i])
-      if (v > peak) peak = v
-    }
-  }
-  if (peak === 0) return 0
-
-  const threshold = peak * ONSET_THRESHOLD
-  for (let i = 0; i < buffer.length; i++) {
-    for (const data of channels) {
-      if (Math.abs(data[i]) > threshold) {
-        return Math.max(0, i / buffer.sampleRate - ONSET_PREROLL_SEC)
-      }
-    }
-  }
-  return 0
-}
+import { findOnsetSeconds } from '../utils/audioOnset'
 
 /**
  * Audio service for managing drum pad sound playback and audio context.
@@ -54,6 +19,8 @@ class AudioService {
   private loadedSounds: number = 0
   private loadingCallbacks: Array<(progress: number) => void> = []
   private activeSources: Set<AudioBufferSourceNode> = new Set()
+  /** Per-voice gain + drum type, so one drum can choke another (closed hi-hat cuts open). */
+  private voices: Map<AudioBufferSourceNode, { gain: GainNode; type: string }> = new Map()
   private masterGainNode: GainNode | null = null
   private readonly variantsPerSound = 3
   /** Seconds of leading silence to skip per decoded buffer (see findOnsetSeconds). */
@@ -73,11 +40,11 @@ class AudioService {
       // Create optimized AudioContext with low latency
       this.audioContext = new (window.AudioContext ||
         (window as typeof window & { webkitAudioContext: typeof AudioContext }).webkitAudioContext)(
-        {
-          latencyHint: 'interactive',
-          sampleRate: 44100,
-        },
+        // No forced sampleRate: use the device's native rate so the browser
+        // doesn't have to resample the output.
+        { latencyHint: 'interactive' },
       )
+      this.resumeOnFirstGesture()
 
       // Create master gain node for better volume control
       this.masterGainNode = this.audioContext.createGain()
@@ -183,12 +150,8 @@ class AudioService {
   private async loadSound(url: string): Promise<AudioBuffer> {
     try {
       // Use cache-first strategy with fetch
-      const response = await fetch(url, {
-        cache: 'force-cache',
-        headers: {
-          'Cache-Control': 'max-age=31536000', // 1 year cache
-        },
-      })
+      // Caching is handled by the browser HTTP cache + the PWA service worker
+      const response = await fetch(url, { cache: 'force-cache' })
 
       if (!response.ok) {
         throw new Error(`Failed to fetch ${url}: ${response.status}`)
@@ -205,14 +168,67 @@ class AudioService {
   }
 
   /**
+   * Autoplay policy: an AudioContext starts "suspended" until a user gesture.
+   * Resume it on the first key/pointer press so the very first hit isn't delayed.
+   *
+   * @private
+   */
+  private resumeOnFirstGesture(): void {
+    const resume = () => {
+      void this.resumeContext()
+      window.removeEventListener('pointerdown', resume)
+      window.removeEventListener('keydown', resume)
+    }
+    window.addEventListener('pointerdown', resume)
+    window.addEventListener('keydown', resume)
+  }
+
+  /**
+   * Fade out and stop every playing voice of the given drum type.
+   * A ~5 ms ramp avoids the click you get from cutting a waveform mid-cycle.
+   *
+   * @private
+   * @param {string} type - Drum type to cut (e.g., 'HIHAT_O')
+   */
+  private choke(type: string): void {
+    if (!this.audioContext) return
+    const now = this.audioContext.currentTime
+    for (const [source, voice] of this.voices) {
+      if (voice.type !== type) continue
+      try {
+        voice.gain.gain.cancelScheduledValues(now)
+        voice.gain.gain.setValueAtTime(voice.gain.gain.value, now)
+        voice.gain.gain.linearRampToValueAtTime(0, now + 0.005)
+        source.stop(now + 0.005)
+      } catch {
+        // Source might already be stopped
+      }
+    }
+  }
+
+  /**
+   * Pick a loaded buffer for the variant, falling back to any loaded variant
+   * of the same drum if that one failed to load.
+   *
+   * @private
+   */
+  private pickBuffer(drumType: string, variant: number): AudioBuffer | null {
+    const buffers = this.buffers.get(drumType)
+    if (!buffers) return null
+    return buffers[variant] ?? buffers.find((b) => b) ?? null
+  }
+
+  /**
    * Play a drum sound with the specified type and variant.
    * Creates an AudioBufferSourceNode and connects it through the master gain node.
    *
    * @param {string} drumType - Type of drum sound to play (e.g., 'HIHAT', 'SNARE')
    * @param {number} [variant=0] - Sound variant index (0-2)
+   * @param {number} [when] - AudioContext time (seconds) to start at; omit to play now.
+   *   Used to schedule recorded playback on the sample-accurate audio clock.
    * @returns {AudioBufferSourceNode | null} The created source node or null if failed
    */
-  playSound(drumType: string, variant: number = 0): AudioBufferSourceNode | null {
+  playSound(drumType: string, variant: number = 0, when?: number): AudioBufferSourceNode | null {
     if (!this.isInitialized || !this.audioContext || !this.masterGainNode) {
       console.warn('Audio service not initialized')
       return null
@@ -223,23 +239,26 @@ class AudioService {
       return null
     }
 
-    const buffers = this.buffers.get(drumType)
-    if (!buffers || !buffers[variant]) {
+    const buffer = this.pickBuffer(drumType, variant)
+    if (!buffer) {
       console.warn(`Sound not found: ${drumType}_${variant + 1}`)
       return null
     }
 
     try {
-      // Resume audio context if suspended (mobile browsers)
+      // Resume audio context if suspended (mobile browsers). Sounds started while
+      // suspended are queued and play as soon as the context resumes.
       if (this.audioContext.state === 'suspended') {
-        this.audioContext.resume()
+        void this.audioContext.resume()
       }
+
+      // A closed hi-hat cuts off a ringing open hi-hat
+      if (drumType === 'HIHAT') this.choke('HIHAT_O')
 
       const source = this.audioContext.createBufferSource()
       const gainNode = this.audioContext.createGain()
 
-      source.buffer = buffers[variant]
-      // Use immediate value for zero latency
+      source.buffer = buffer
       gainNode.gain.setValueAtTime(this.drumpadVolume, this.audioContext.currentTime)
 
       // Connect through master gain node for better control
@@ -248,16 +267,18 @@ class AudioService {
 
       // Track active sources for cleanup
       this.activeSources.add(source)
+      this.voices.set(source, { gain: gainNode, type: drumType })
 
       // Clean up when sound ends
       source.onended = () => {
         this.activeSources.delete(source)
+        this.voices.delete(source)
         source.disconnect()
         gainNode.disconnect()
       }
 
-      // Start immediately, skipping the silent lead-in baked into the sample
-      source.start(0, this.onsetOffsets.get(buffers[variant]) ?? 0)
+      // Start at `when` (or now), skipping the silent lead-in baked into the sample
+      source.start(when ?? 0, this.onsetOffsets.get(buffer) ?? 0)
 
       return source
     } catch (error) {
@@ -335,6 +356,32 @@ class AudioService {
   }
 
   /**
+   * Report the audio pipeline's latency, to diagnose "sounds feel delayed".
+   * `baseLatency` is the browser's processing delay; `outputLatency` is the extra
+   * delay of the output device (Bluetooth headphones are often 100-300 ms).
+   *
+   * @returns {{sampleRate: number, baseLatencyMs: number, outputLatencyMs: number | null, totalMs: number} | null}
+   */
+  getLatencyInfo(): {
+    sampleRate: number
+    baseLatencyMs: number
+    outputLatencyMs: number | null
+    totalMs: number
+  } | null {
+    const ctx = this.audioContext
+    if (!ctx) return null
+    const baseLatencyMs = (ctx.baseLatency ?? 0) * 1000
+    // outputLatency isn't implemented in every browser (e.g. older Safari)
+    const outputLatencyMs = typeof ctx.outputLatency === 'number' ? ctx.outputLatency * 1000 : null
+    return {
+      sampleRate: ctx.sampleRate,
+      baseLatencyMs: Math.round(baseLatencyMs * 10) / 10,
+      outputLatencyMs: outputLatencyMs === null ? null : Math.round(outputLatencyMs * 10) / 10,
+      totalMs: Math.round((baseLatencyMs + (outputLatencyMs ?? 0)) * 10) / 10,
+    }
+  }
+
+  /**
    * Get the current loading state and progress.
    *
    * @returns {{isLoading: boolean, progress: number}} Loading state object
@@ -396,6 +443,7 @@ class AudioService {
       }
     })
     this.activeSources.clear()
+    this.voices.clear()
   }
 
   /**

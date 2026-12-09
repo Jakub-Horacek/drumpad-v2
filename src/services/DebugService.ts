@@ -13,6 +13,7 @@ interface DrumpadDebugInterface {
   playAllSounds: () => void
   stopAllSounds: () => void
   getActiveSoundCount: () => number
+  latency: () => unknown
   help: () => void
 }
 
@@ -52,6 +53,7 @@ class DebugService {
         playAllSounds: () => console.warn('🎵 Debug: playAllSounds not initialized yet'),
         stopAllSounds: () => console.warn('🎵 Debug: stopAllSounds not initialized yet'),
         getActiveSoundCount: () => 0,
+        latency: () => null,
         help: () => this.showHelp(),
       }
     }
@@ -75,6 +77,7 @@ Available commands:
 - __DRUMPAD_DEBUG__.playAllSounds()    - Play all drums simultaneously
 - __DRUMPAD_DEBUG__.stopAllSounds()    - Stop all playing sounds
 - __DRUMPAD_DEBUG__.getActiveSoundCount() - Get count of active sounds
+- __DRUMPAD_DEBUG__.latency()            - Show audio latency (base + output device)
 - __DRUMPAD_DEBUG__.help()             - Show this help
 
 Example usage:

@@ -7,6 +7,9 @@
     ]"
     :disabled="disabled"
     @pointerdown.prevent="handlePointerDown"
+    @pointerup="$emit('release', drum.id)"
+    @pointerleave="$emit('release', drum.id)"
+    @pointercancel="$emit('release', drum.id)"
     @click="handleClick"
   >
     <div class="pad-tile__content">
@@ -45,7 +48,7 @@ export default defineComponent({
       default: false,
     },
   },
-  emits: ['play'],
+  emits: ['play', 'hold', 'release'],
   setup(props, { emit }) {
     /**
      * Trigger on press (not release) to keep latency low. Pointer events cover
@@ -54,6 +57,7 @@ export default defineComponent({
     const handlePointerDown = () => {
       if (!props.disabled) {
         emit('play', props.drum.id)
+        emit('hold', props.drum.id)
       }
     }
 

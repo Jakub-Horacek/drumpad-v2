@@ -24,6 +24,12 @@ export const useDrumpadStore = defineStore('drumpad', () => {
   const recordingStartTime = ref<number>(0)
 
   const activePads = ref<Set<string>>(new Set())
+  /** Pads whose key/pointer is currently held down (stay lit until released). */
+  const heldPads = ref<Set<string>>(new Set())
+  /** Voices scheduled by recording playback, so Stop can cancel them. */
+  let scheduledPlayback: AudioBufferSourceNode[] = []
+  /** Incremented per playback run so a stale end-timer can't stop a newer run. */
+  let playbackRun = 0
   const currentTipIndex = ref(0)
 
   const { isTouchPrimary } = useTouchPrimaryDevice()
@@ -159,6 +165,7 @@ export const useDrumpadStore = defineStore('drumpad', () => {
     debugService.setPlayAllSoundsFunction(playAllSounds)
     debugService.setStopAllSoundsFunction(stopAllSounds)
     debugService.setGetActiveSoundCountFunction(getActiveSoundCount)
+    window.__DRUMPAD_DEBUG__.latency = () => audioService.getLatencyInfo()
   }
 
   /**
@@ -168,12 +175,17 @@ export const useDrumpadStore = defineStore('drumpad', () => {
    *
    * @param {string} drumId - ID of the drum to play
    * @param {number} [forceVariant] - Optional specific variant to use (0-2)
+   * @param {number} [when] - AudioContext time to schedule at (recorded playback); omit to play now
    */
-  function playDrum(drumId: string, forceVariant?: number): void {
+  function playDrum(
+    drumId: string,
+    forceVariant?: number,
+    when?: number,
+  ): AudioBufferSourceNode | null {
     // Don't play if audio is still loading
     if (!isAudioReady.value) {
       console.warn('Audio not ready yet, please wait')
-      return
+      return null
     }
 
     let soundType = drumId.toUpperCase()
@@ -187,24 +199,32 @@ export const useDrumpadStore = defineStore('drumpad', () => {
     }
 
     // Play the sound (returns source node for potential future use)
-    const source = audioService.playSound(soundType, variant)
+    const source = audioService.playSound(soundType, variant, when)
 
     if (source) {
-      // Add visual feedback
-      activePads.value.add(drumId)
-      setTimeout(() => {
-        activePads.value.delete(drumId)
-      }, 150)
+      // Visual feedback (for scheduled hits, flash when the sound actually starts)
+      const flash = () => {
+        activePads.value.add(drumId)
+        setTimeout(() => activePads.value.delete(drumId), 150)
+      }
+      if (when === undefined) {
+        flash()
+      } else {
+        const ctxNow = audioService.getAudioContext()?.currentTime ?? 0
+        setTimeout(flash, Math.max(0, (when - ctxNow) * 1000))
+      }
 
       // Record if recording is active
       if (isRecording.value) {
         recordedEvents.value.push({
-          timestamp: Date.now() - recordingStartTime.value,
+          timestamp: performance.now() - recordingStartTime.value,
           drumId,
           variant,
         })
       }
     }
+
+    return source
   }
 
   /**
@@ -227,7 +247,7 @@ export const useDrumpadStore = defineStore('drumpad', () => {
    */
   function startRecording(): void {
     recordedEvents.value = []
-    recordingStartTime.value = Date.now()
+    recordingStartTime.value = performance.now()
     isRecording.value = true
   }
 
@@ -259,30 +279,42 @@ export const useDrumpadStore = defineStore('drumpad', () => {
     }
   }
 
-  async function playRecording(): Promise<void> {
-    if (recordedEvents.value.length === 0 || isPlaying.value) return
+  function playRecording(): void {
+    const ctx = audioService.getAudioContext()
+    if (recordedEvents.value.length === 0 || isPlaying.value || !ctx) return
 
     const events = recordedEvents.value
     const playbackOffset = Math.min(...events.map((e) => e.timestamp))
+    // Small head start so every hit is scheduled before its start time arrives
+    const startTime = ctx.currentTime + 0.05
 
     isPlaying.value = true
+    scheduledPlayback = []
+    const run = ++playbackRun
 
     for (const event of events) {
-      const delay = event.timestamp - playbackOffset
-      setTimeout(() => {
-        if (!isPlaying.value) return
-        playDrum(event.drumId, event.variant)
-      }, delay)
+      const when = startTime + (event.timestamp - playbackOffset) / 1000
+      const source = playDrum(event.drumId, event.variant, when)
+      if (source) scheduledPlayback.push(source)
     }
 
     const lastEventTime = Math.max(...events.map((e) => e.timestamp)) - playbackOffset
     setTimeout(() => {
-      isPlaying.value = false
-    }, lastEventTime + 500)
+      if (run === playbackRun) isPlaying.value = false
+    }, lastEventTime + 550)
   }
 
   function stopPlaying(): void {
+    playbackRun++
     isPlaying.value = false
+    for (const source of scheduledPlayback) {
+      try {
+        source.stop()
+      } catch {
+        // Already finished
+      }
+    }
+    scheduledPlayback = []
   }
 
   function togglePlaying(): void {
@@ -295,7 +327,7 @@ export const useDrumpadStore = defineStore('drumpad', () => {
 
   function clearRecording(): void {
     recordedEvents.value = []
-    isPlaying.value = false
+    stopPlaying()
   }
 
   function syncVolumesToAudio(): void {
@@ -336,8 +368,17 @@ export const useDrumpadStore = defineStore('drumpad', () => {
     currentTipIndex.value = (currentTipIndex.value + 1) % tips.value.length
   }
 
+  function setPadHeld(drumId: string, held: boolean): void {
+    if (held) heldPads.value.add(drumId)
+    else heldPads.value.delete(drumId)
+  }
+
+  function releaseAllPads(): void {
+    heldPads.value.clear()
+  }
+
   function isPadActive(drumId: string): boolean {
-    return activePads.value.has(drumId)
+    return activePads.value.has(drumId) || heldPads.value.has(drumId)
   }
 
   // Keyboard handling
@@ -368,12 +409,6 @@ export const useDrumpadStore = defineStore('drumpad', () => {
     Numpad9: 'ride',
   }
 
-  /**
-   * Handle keyboard input for drum pad controls.
-   * Maps number keys to drums and special keys to functions.
-   *
-   * @param {KeyboardEvent} event - The keyboard event to handle
-   */
   function syncMetronomeRunning(): void {
     isMetronomeRunning.value = metronomeService.running
   }
@@ -406,6 +441,12 @@ export const useDrumpadStore = defineStore('drumpad', () => {
     syncMetronomeRunning()
   }
 
+  /**
+   * Handle keyboard input for drum pad controls.
+   * Maps number keys to drums and special keys to functions.
+   *
+   * @param {KeyboardEvent} event - The keyboard event to handle
+   */
   function handleKeyDown(event: KeyboardEvent): void {
     const target = event.target as HTMLElement
     if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA') {
@@ -417,7 +458,10 @@ export const useDrumpadStore = defineStore('drumpad', () => {
     if (drumId) {
       event.preventDefault()
       // Holding a key makes the OS fire repeated keydowns; a drum hit is one-shot
-      if (!event.repeat) playDrum(drumId)
+      if (!event.repeat) {
+        playDrum(drumId)
+        setPadHeld(drumId, true)
+      }
       return
     }
 
@@ -464,6 +508,16 @@ export const useDrumpadStore = defineStore('drumpad', () => {
         void toggleMetronome()
         break
     }
+  }
+
+  /**
+   * Handle key release: un-light the pad that was held.
+   *
+   * @param {KeyboardEvent} event - The keyboard event to handle
+   */
+  function handleKeyUp(event: KeyboardEvent): void {
+    const drumId = keyMap[event.code] || keyMap[event.key]
+    if (drumId) setPadHeld(drumId, false)
   }
 
   // Multi-sound management functions
@@ -519,6 +573,9 @@ export const useDrumpadStore = defineStore('drumpad', () => {
     nextTip,
     isPadActive,
     handleKeyDown,
+    handleKeyUp,
+    setPadHeld,
+    releaseAllPads,
     setMetronomeBpm,
     decreaseMetronomeBpm,
     increaseMetronomeBpm,

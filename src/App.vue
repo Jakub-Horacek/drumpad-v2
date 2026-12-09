@@ -97,10 +97,17 @@ export default defineComponent({
       store.handleKeyDown(event)
     }
 
+    const handleKeyUp = (event: KeyboardEvent) => {
+      store.handleKeyUp(event)
+    }
+
     onMounted(async () => {
       configStore.normalizeVolumes()
       await store.initializeAudio()
       window.addEventListener('keydown', handleKeyDown)
+      window.addEventListener('keyup', handleKeyUp)
+      // Don't leave pads lit if the window loses focus while a key is held
+      window.addEventListener('blur', store.releaseAllPads)
 
       // Initialize Vercel Analytics
       inject()
@@ -117,6 +124,8 @@ export default defineComponent({
 
     onUnmounted(() => {
       window.removeEventListener('keydown', handleKeyDown)
+      window.removeEventListener('keyup', handleKeyUp)
+      window.removeEventListener('blur', store.releaseAllPads)
     })
 
     return {

@@ -11,7 +11,8 @@
     "build-only": "vite build",
     "type-check": "vue-tsc --build",
     "lint": "eslint . --fix",
-    "format": "prettier --write src/"
+    "format": "prettier --write src/",
+    "test": "vitest run"
   },
   "dependencies": {
     "@vercel/analytics": "^2.0.1",
@@ -34,6 +35,7 @@
     "typescript": "~5.8.0",
     "vite": "^6.2.4",
     "vite-plugin-pwa": "^1.3.0",
+    "vitest": "^3",
     "vue-tsc": "^2.2.8"
   }
 }

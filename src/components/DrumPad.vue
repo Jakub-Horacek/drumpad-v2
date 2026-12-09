@@ -170,7 +170,9 @@
         :is-active="store.isPadActive(drum.id)"
         :disabled="!store.isAudioReady"
         :style="padGridStyle(drum.position)"
-        @play="store.playDrum"
+        @play="store.playDrum($event)"
+        @hold="store.setPadHeld($event, true)"
+        @release="store.setPadHeld($event, false)"
       />
     </div>
 
