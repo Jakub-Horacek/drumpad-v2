@@ -416,7 +416,8 @@ export const useDrumpadStore = defineStore('drumpad', () => {
 
     if (drumId) {
       event.preventDefault()
-      playDrum(drumId)
+      // Holding a key makes the OS fire repeated keydowns; a drum hit is one-shot
+      if (!event.repeat) playDrum(drumId)
       return
     }
 

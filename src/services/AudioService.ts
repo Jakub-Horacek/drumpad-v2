@@ -1,3 +1,40 @@
+/** A sample counts as "started" once it passes this fraction of its peak level. */
+const ONSET_THRESHOLD = 0.02
+/** Keep a hair of lead-in so the attack transient isn't clipped. */
+const ONSET_PREROLL_SEC = 0.001
+
+/**
+ * Find how many seconds of near-silence a decoded sample starts with.
+ * Drum samples exported with leading silence (20-90 ms here) would otherwise
+ * make every hit feel late.
+ *
+ * @param buffer - Decoded audio
+ * @returns Seconds to skip at the start of playback (0 if none)
+ */
+function findOnsetSeconds(buffer: AudioBuffer): number {
+  const channels: Float32Array[] = []
+  for (let c = 0; c < buffer.numberOfChannels; c++) channels.push(buffer.getChannelData(c))
+
+  let peak = 0
+  for (const data of channels) {
+    for (let i = 0; i < data.length; i++) {
+      const v = Math.abs(data[i])
+      if (v > peak) peak = v
+    }
+  }
+  if (peak === 0) return 0
+
+  const threshold = peak * ONSET_THRESHOLD
+  for (let i = 0; i < buffer.length; i++) {
+    for (const data of channels) {
+      if (Math.abs(data[i]) > threshold) {
+        return Math.max(0, i / buffer.sampleRate - ONSET_PREROLL_SEC)
+      }
+    }
+  }
+  return 0
+}
+
 /**
  * Audio service for managing drum pad sound playback and audio context.
  * Handles audio initialization, sound preloading, volume control, and playback.
@@ -19,6 +56,8 @@ class AudioService {
   private activeSources: Set<AudioBufferSourceNode> = new Set()
   private masterGainNode: GainNode | null = null
   private readonly variantsPerSound = 3
+  /** Seconds of leading silence to skip per decoded buffer (see findOnsetSeconds). */
+  private onsetOffsets: WeakMap<AudioBuffer, number> = new WeakMap()
 
   /**
    * Initialize the audio context and preload all drum sounds.
@@ -156,7 +195,9 @@ class AudioService {
       }
 
       const arrayBuffer = await response.arrayBuffer()
-      return this.audioContext!.decodeAudioData(arrayBuffer)
+      const buffer = await this.audioContext!.decodeAudioData(arrayBuffer)
+      this.onsetOffsets.set(buffer, findOnsetSeconds(buffer))
+      return buffer
     } catch (error) {
       console.error(`Error loading sound ${url}:`, error)
       throw error
@@ -215,8 +256,8 @@ class AudioService {
         gainNode.disconnect()
       }
 
-      // Start immediately for zero delay
-      source.start(0)
+      // Start immediately, skipping the silent lead-in baked into the sample
+      source.start(0, this.onsetOffsets.get(buffers[variant]) ?? 0)
 
       return source
     } catch (error) {
