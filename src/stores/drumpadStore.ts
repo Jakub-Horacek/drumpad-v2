@@ -2,76 +2,74 @@ import { defineStore } from 'pinia'
 import { ref, computed, watch } from 'vue'
 import { audioService } from '../services/AudioService'
 import { debugService } from '../services/DebugService'
-import { metronomeService } from '../services/MetronomeService'
 import { useConfigStore } from './configStore'
-import type { RecordedEvent, ViewMode, TipItem } from '../types'
-import { TIPS_POINTER, TIPS_TOUCH } from '../types'
+import type { ViewMode, TipItem } from '../types'
+import { DRUM_SAMPLES, TIPS_POINTER, TIPS_TOUCH } from '../types'
 import { useTouchPrimaryDevice } from '../composables/useTouchPrimaryDevice'
+import { useMetronomeControls } from '../composables/useMetronomeControls'
+import { useRecorder } from '../composables/useRecorder'
+import { DRUM_KEY_MAP } from '../utils/keyMap'
+import { createVariantPicker } from '../utils/variantPicker'
+
+/**
+ * Numpad control keys are matched by `event.code`: with NumLock off, `event.key` is
+ * 'Insert' / 'Delete' / etc. instead of '0' / '.', so `key` alone misses them.
+ */
+const NUMPAD_CONTROL_CODES = new Set([
+  'NumpadSubtract',
+  'NumpadAdd',
+  'Numpad0',
+  'NumpadDecimal',
+  'NumpadDivide',
+  'NumpadMultiply',
+])
+
+/** How long a pad stays lit after a hit (it also stays lit while held). */
+const PAD_FLASH_MS = 150
 
 /**
  * Main Pinia store for drum pad functionality.
- * Manages audio playback, recording, keyboard handling, and UI state.
- * Integrates with AudioService and DebugService for core functionality.
+ * A facade over the audio engine, recorder and metronome composables: components talk
+ * to this store, and the logic lives in `composables/` and `services/`.
  *
  * @returns {Object} Store object with state, computed properties, and actions
  */
 export const useDrumpadStore = defineStore('drumpad', () => {
-  // Use the config store for persistent settings
   const configStore = useConfigStore()
-  const isRecording = ref(false)
-  const isPlaying = ref(false)
-  const recordedEvents = ref<RecordedEvent[]>([])
-  const recordingStartTime = ref<number>(0)
+  const { isTouchPrimary } = useTouchPrimaryDevice()
 
+  // Pad visuals
   const activePads = ref<Set<string>>(new Set())
   /** Pads whose key/pointer is currently held down (stay lit until released). */
   const heldPads = ref<Set<string>>(new Set())
-  /** Voices scheduled by recording playback, so Stop can cancel them. */
-  let scheduledPlayback: AudioBufferSourceNode[] = []
-  /** Incremented per playback run so a stale end-timer can't stop a newer run. */
-  let playbackRun = 0
-  const currentTipIndex = ref(0)
-
-  const { isTouchPrimary } = useTouchPrimaryDevice()
 
   // Audio loading state
   const isAudioLoading = ref(true)
   const audioLoadingProgress = ref(0)
   const isAudioReady = ref(false)
+  const failedSoundCount = ref(0)
+  let audioInitPromise: Promise<void> | null = null
 
   // Debug mode state
   const isDebugMode = ref(false)
-  const isMetronomeRunning = ref(false)
 
-  const metronomeBeatFlash = ref(false)
-  const metronomeBeatNumber = ref(0)
-  let metronomeBeatFlashTimer: ReturnType<typeof setTimeout> | null = null
+  const currentTipIndex = ref(0)
 
-  metronomeService.setBpm(configStore.config.metronomeBpm)
+  const metronome = useMetronomeControls(configStore, isAudioReady)
 
-  function clearMetronomeBeatVisuals(): void {
-    metronomeBeatNumber.value = 0
-    metronomeBeatFlash.value = false
-    if (metronomeBeatFlashTimer !== null) {
-      clearTimeout(metronomeBeatFlashTimer)
-      metronomeBeatFlashTimer = null
-    }
-  }
-
-  function pulseMetronomeBeatVisual(beatInMeasure: number): void {
-    metronomeBeatNumber.value = beatInMeasure
-    metronomeBeatFlash.value = true
-
-    if (metronomeBeatFlashTimer !== null) {
-      clearTimeout(metronomeBeatFlashTimer)
-    }
-    metronomeBeatFlashTimer = setTimeout(() => {
-      metronomeBeatFlash.value = false
-      metronomeBeatFlashTimer = null
-    }, 280)
-  }
-
-  metronomeService.onBeat(pulseMetronomeBeatVisual)
+  const recorder = useRecorder({
+    // Hoisted function declaration below, so the circular reference is safe
+    playDrum: (drumId, variant, when) => playDrum(drumId, variant, when),
+    resolveSoundType,
+    getBpm: () => configStore.config.metronomeBpm,
+    setBpm: metronome.setMetronomeBpm,
+    isMetronomeRunning: () => metronome.isMetronomeRunning.value,
+    isCountInEnabled: () => configStore.config.countInEnabled,
+    onCountInBeat: metronome.pulseMetronomeBeatVisual,
+    onCountInEnd: () => {
+      if (!metronome.isMetronomeRunning.value) metronome.clearMetronomeBeatVisuals()
+    },
+  })
 
   // Computed
   const tips = computed((): TipItem[] => (isTouchPrimary.value ? TIPS_TOUCH : TIPS_POINTER))
@@ -85,249 +83,135 @@ export const useDrumpadStore = defineStore('drumpad', () => {
     currentTipIndex.value = 0
   })
 
-  // Generator for random variants
-  const variantGenerator = createVariantGenerator()
-
-  /**
-   * Create a generator that yields random drum sound variants (0–2).
-   *
-   * Uses 0-based indices (not 1–3) so values map directly to preloaded
-   * `AudioBuffer[]` slots in AudioService (`buffers[variant]`) without
-   * off-by-one conversion. Sound files on disk are 1-indexed (_1, _2, _3).
-   *
-   * @generator
-   * @yields {number} Random variant index (0–2)
-   */
-  function* createVariantGenerator(): Generator<number, never, unknown> {
-    while (true) {
-      yield Math.floor(Math.random() * audioService.audioVariantsCount)
-    }
-  }
-
-  function nextRandomVariant(): number {
-    return variantGenerator.next().value ?? 0
-  }
+  /** Picks a sample variant per drum without repeating the previous one. */
+  const pickVariant = createVariantPicker(audioService.audioVariantsCount)
 
   // Actions
   /**
    * Initialize the audio service and set up loading progress tracking.
-   * Also initializes the debug service for development tools.
+   * Safe to call repeatedly: only the first call does the work.
    *
-   * @async
-   * @returns {Promise<void>} Promise that resolves when initialization is complete
+   * @returns {Promise<void>} Resolves when pads are playable
    */
-  async function initializeAudio(): Promise<void> {
-    try {
-      // Start preloading immediately
-      await audioService.preload()
+  function initializeAudio(): Promise<void> {
+    audioInitPromise ??= startAudio()
+    return audioInitPromise
+  }
 
-      // Set up loading progress tracking
+  async function startAudio(): Promise<void> {
+    try {
+      audioService.onFailuresChange((count) => {
+        failedSoundCount.value = count
+      })
+
       const unsubscribe = audioService.onLoadingProgress((progress) => {
         audioLoadingProgress.value = progress
         if (progress === 100) {
           isAudioLoading.value = false
           isAudioReady.value = true
           syncVolumesToAudio()
-          unsubscribe() // Clean up callback
+          unsubscribe()
         }
       })
 
-      // Check if already loaded
-      const loadingState = audioService.getLoadingState()
-      if (!loadingState.isLoading) {
+      await audioService.preload()
+
+      // Preload may have finished before we subscribed
+      if (!audioService.getLoadingState().isLoading) {
         isAudioLoading.value = false
         isAudioReady.value = true
         audioLoadingProgress.value = 100
+        failedSoundCount.value = audioService.failedSoundCount
         syncVolumesToAudio()
       }
 
-      // Initialize debug service
       initializeDebugService()
       syncVolumesToAudio()
+
+      // Opened from a shared link (#r=...)? Load that recording, then tidy the URL
+      if (recorder.importFromHash(location.hash)) {
+        history.replaceState(null, '', location.pathname + location.search)
+      }
     } catch (error) {
       console.error('Failed to initialize audio:', error)
       isAudioLoading.value = false
       isAudioReady.value = false
+      audioInitPromise = null
     }
+  }
+
+  /** Re-attempt loading any sample files that failed. */
+  async function retryFailedSounds(): Promise<void> {
+    failedSoundCount.value = await audioService.retryFailedSounds()
   }
 
   /**
    * Initialize the debug service and inject store functions for global access.
-   * Sets up debug mode change listener and connects debug functions.
    */
   function initializeDebugService(): void {
-    // Set up debug mode change listener
     debugService.onDebugModeChange((isDebug) => {
       isDebugMode.value = isDebug
     })
 
-    // Inject debug functions
     debugService.setPlayAllSoundsFunction(playAllSounds)
     debugService.setStopAllSoundsFunction(stopAllSounds)
     debugService.setGetActiveSoundCountFunction(getActiveSoundCount)
-    window.__DRUMPAD_DEBUG__.latency = () => audioService.getLatencyInfo()
+    debugService.setLatencyFunction(() => audioService.getLatencyInfo())
   }
 
   /**
-   * Play a drum sound with the specified ID and optional variant.
-   * Handles special cases for hi-hat and snare/rimshot modes.
-   * Records the event if recording is active and provides visual feedback.
+   * Which sample a drum plays right now (hi-hat open/closed, snare/rimshot modes).
+   */
+  function resolveSoundType(drumId: string): string {
+    if (drumId === 'hihat') return configStore.config.hihatClosed !== false ? 'HIHAT' : 'HIHAT_O'
+    if (drumId === 'snare') return configStore.config.useRimshot ? 'RIMSHOT' : 'SNARE'
+    return drumId.toUpperCase()
+  }
+
+  function flashPad(drumId: string): void {
+    activePads.value.add(drumId)
+    setTimeout(() => activePads.value.delete(drumId), PAD_FLASH_MS)
+  }
+
+  /**
+   * Play a drum sound. Live hits (no `when`) are also captured if recording.
    *
    * @param {string} drumId - ID of the drum to play
-   * @param {number} [forceVariant] - Optional specific variant to use (0-2)
+   * @param {number} [forceVariant] - Specific variant (0-2); random (no immediate repeat) if omitted
    * @param {number} [when] - AudioContext time to schedule at (recorded playback); omit to play now
+   * @returns The source node, or null if nothing played
    */
   function playDrum(
     drumId: string,
     forceVariant?: number,
     when?: number,
   ): AudioBufferSourceNode | null {
-    // Don't play if audio is still loading
     if (!isAudioReady.value) {
       console.warn('Audio not ready yet, please wait')
       return null
     }
 
-    let soundType = drumId.toUpperCase()
-    const variant = forceVariant ?? nextRandomVariant()
+    const variant = forceVariant ?? pickVariant(drumId)
+    const source = audioService.playSound(resolveSoundType(drumId), variant, when)
+    if (!source) return null
 
-    // Handle special cases
-    if (drumId === 'hihat') {
-      soundType = configStore.config.hihatClosed !== false ? 'HIHAT' : 'HIHAT_O'
-    } else if (drumId === 'snare') {
-      soundType = configStore.config.useRimshot ? 'RIMSHOT' : 'SNARE'
+    if (when === undefined) {
+      flashPad(drumId)
+      recorder.captureHit(drumId, variant)
+    } else {
+      // Scheduled hit: light the pad when the sound actually starts
+      const ctxNow = audioService.getAudioContext()?.currentTime ?? 0
+      setTimeout(() => flashPad(drumId), Math.max(0, (when - ctxNow) * 1000))
     }
-
-    // Play the sound (returns source node for potential future use)
-    const source = audioService.playSound(soundType, variant, when)
-
-    if (source) {
-      // Visual feedback (for scheduled hits, flash when the sound actually starts)
-      const flash = () => {
-        activePads.value.add(drumId)
-        setTimeout(() => activePads.value.delete(drumId), 150)
-      }
-      if (when === undefined) {
-        flash()
-      } else {
-        const ctxNow = audioService.getAudioContext()?.currentTime ?? 0
-        setTimeout(flash, Math.max(0, (when - ctxNow) * 1000))
-      }
-
-      // Record if recording is active
-      if (isRecording.value) {
-        recordedEvents.value.push({
-          timestamp: performance.now() - recordingStartTime.value,
-          drumId,
-          variant,
-        })
-      }
-    }
-
     return source
   }
 
-  /**
-   * Toggle between closed and open hi-hat mode.
-   */
   function toggleHihat(): void {
     configStore.toggleHihat()
   }
 
-  /**
-   * Toggle between snare and rimshot mode.
-   */
   function toggleRimshot(): void {
     configStore.toggleRimshot()
-  }
-
-  /**
-   * Start recording drum events.
-   * Clears previous events and sets the start timestamp.
-   */
-  function startRecording(): void {
-    recordedEvents.value = []
-    recordingStartTime.value = performance.now()
-    isRecording.value = true
-  }
-
-  /**
-   * Shift event timestamps so the first hit is at 0 ms (removes leading silence).
-   */
-  function trimRecordingLeadingSilence(): void {
-    if (recordedEvents.value.length === 0) return
-
-    const firstTimestamp = Math.min(...recordedEvents.value.map((e) => e.timestamp))
-    if (firstTimestamp === 0) return
-
-    recordedEvents.value = recordedEvents.value.map((event) => ({
-      ...event,
-      timestamp: event.timestamp - firstTimestamp,
-    }))
-  }
-
-  function stopRecording(): void {
-    isRecording.value = false
-    trimRecordingLeadingSilence()
-  }
-
-  function toggleRecording(): void {
-    if (isRecording.value) {
-      stopRecording()
-    } else {
-      startRecording()
-    }
-  }
-
-  function playRecording(): void {
-    const ctx = audioService.getAudioContext()
-    if (recordedEvents.value.length === 0 || isPlaying.value || !ctx) return
-
-    const events = recordedEvents.value
-    const playbackOffset = Math.min(...events.map((e) => e.timestamp))
-    // Small head start so every hit is scheduled before its start time arrives
-    const startTime = ctx.currentTime + 0.05
-
-    isPlaying.value = true
-    scheduledPlayback = []
-    const run = ++playbackRun
-
-    for (const event of events) {
-      const when = startTime + (event.timestamp - playbackOffset) / 1000
-      const source = playDrum(event.drumId, event.variant, when)
-      if (source) scheduledPlayback.push(source)
-    }
-
-    const lastEventTime = Math.max(...events.map((e) => e.timestamp)) - playbackOffset
-    setTimeout(() => {
-      if (run === playbackRun) isPlaying.value = false
-    }, lastEventTime + 550)
-  }
-
-  function stopPlaying(): void {
-    playbackRun++
-    isPlaying.value = false
-    for (const source of scheduledPlayback) {
-      try {
-        source.stop()
-      } catch {
-        // Already finished
-      }
-    }
-    scheduledPlayback = []
-  }
-
-  function togglePlaying(): void {
-    if (isPlaying.value) {
-      stopPlaying()
-    } else {
-      playRecording()
-    }
-  }
-
-  function clearRecording(): void {
-    recordedEvents.value = []
-    stopPlaying()
   }
 
   function syncVolumesToAudio(): void {
@@ -364,6 +248,21 @@ export const useDrumpadStore = defineStore('drumpad', () => {
     configStore.setView(view)
   }
 
+  function setCountInEnabled(enabled: boolean): void {
+    configStore.setCountInEnabled(enabled)
+  }
+
+  function setHapticsEnabled(enabled: boolean): void {
+    configStore.setHapticsEnabled(enabled)
+  }
+
+  /** Short vibration on pad taps where supported (Android; not iOS Safari). */
+  function triggerHaptic(): void {
+    if (configStore.config.hapticsEnabled && typeof navigator.vibrate === 'function') {
+      navigator.vibrate(8)
+    }
+  }
+
   function nextTip(): void {
     currentTipIndex.value = (currentTipIndex.value + 1) % tips.value.length
   }
@@ -381,66 +280,6 @@ export const useDrumpadStore = defineStore('drumpad', () => {
     return activePads.value.has(drumId) || heldPads.value.has(drumId)
   }
 
-  // Keyboard handling
-  /**
-   * Mapping of keyboard keys to drum IDs.
-   * Supports both regular number keys and numpad keys.
-   *
-   * @type {Record<string, string>}
-   */
-  const keyMap: Record<string, string> = {
-    '1': 'hihat',
-    '2': 'snare',
-    '3': 'kick',
-    '4': 'tom1',
-    '5': 'tom2',
-    '6': 'floor',
-    '7': 'crash',
-    '8': 'splash',
-    '9': 'ride',
-    Numpad1: 'hihat',
-    Numpad2: 'snare',
-    Numpad3: 'kick',
-    Numpad4: 'tom1',
-    Numpad5: 'tom2',
-    Numpad6: 'floor',
-    Numpad7: 'crash',
-    Numpad8: 'splash',
-    Numpad9: 'ride',
-  }
-
-  function syncMetronomeRunning(): void {
-    isMetronomeRunning.value = metronomeService.running
-  }
-
-  function setMetronomeBpm(bpm: number): void {
-    configStore.setMetronomeBpm(bpm)
-    metronomeService.setBpm(configStore.config.metronomeBpm)
-  }
-
-  function decreaseMetronomeBpm(): void {
-    setMetronomeBpm(configStore.config.metronomeBpm - 1)
-  }
-
-  function increaseMetronomeBpm(): void {
-    setMetronomeBpm(configStore.config.metronomeBpm + 1)
-  }
-
-  async function toggleMetronome(): Promise<void> {
-    if (!isAudioReady.value) return
-    await metronomeService.toggle()
-    syncMetronomeRunning()
-    if (!metronomeService.running) {
-      clearMetronomeBeatVisuals()
-    }
-  }
-
-  async function stopMetronome(): Promise<void> {
-    metronomeService.stop()
-    clearMetronomeBeatVisuals()
-    syncMetronomeRunning()
-  }
-
   /**
    * Handle keyboard input for drum pad controls.
    * Maps number keys to drums and special keys to functions.
@@ -453,7 +292,7 @@ export const useDrumpadStore = defineStore('drumpad', () => {
       return
     }
 
-    const drumId = keyMap[event.code] || keyMap[event.key]
+    const drumId = DRUM_KEY_MAP[event.code] || DRUM_KEY_MAP[event.key]
 
     if (drumId) {
       event.preventDefault()
@@ -461,18 +300,19 @@ export const useDrumpadStore = defineStore('drumpad', () => {
       if (!event.repeat) {
         playDrum(drumId)
         setPadHeld(drumId, true)
+        triggerHaptic()
       }
       return
     }
 
     if (event.code === 'NumpadEnter') {
       event.preventDefault()
-      clearRecording()
+      recorder.clearRecording()
       return
     }
 
     // Special keys
-    switch (event.key) {
+    switch (NUMPAD_CONTROL_CODES.has(event.code) ? event.code : event.key) {
       case '-':
       case 'NumpadSubtract':
         event.preventDefault()
@@ -486,26 +326,31 @@ export const useDrumpadStore = defineStore('drumpad', () => {
       case '0':
       case 'Numpad0':
         event.preventDefault()
-        toggleRecording()
+        if (!event.repeat) recorder.toggleRecording()
         break
       case '.':
       case 'NumpadDecimal':
         event.preventDefault()
-        togglePlaying()
+        if (!event.repeat) recorder.togglePlaying()
         break
       case '/':
       case 'NumpadDivide':
         event.preventDefault()
-        decreaseMetronomeBpm()
+        metronome.decreaseMetronomeBpm()
         break
       case '*':
       case 'NumpadMultiply':
         event.preventDefault()
-        increaseMetronomeBpm()
+        metronome.increaseMetronomeBpm()
+        break
+      case 't':
+      case 'T':
+        event.preventDefault()
+        if (!event.repeat) metronome.tapTempo()
         break
       case ' ':
         event.preventDefault()
-        void toggleMetronome()
+        if (!event.repeat) void metronome.toggleMetronome()
         break
     }
   }
@@ -516,7 +361,7 @@ export const useDrumpadStore = defineStore('drumpad', () => {
    * @param {KeyboardEvent} event - The keyboard event to handle
    */
   function handleKeyUp(event: KeyboardEvent): void {
-    const drumId = keyMap[event.code] || keyMap[event.key]
+    const drumId = DRUM_KEY_MAP[event.code] || DRUM_KEY_MAP[event.key]
     if (drumId) setPadHeld(drumId, false)
   }
 
@@ -535,52 +380,61 @@ export const useDrumpadStore = defineStore('drumpad', () => {
       console.warn('Audio not ready yet, please wait')
       return
     }
-
-    const allDrums = ['hihat', 'snare', 'kick', 'tom1', 'tom2', 'floor', 'crash', 'splash', 'ride']
-    allDrums.forEach((drum) => playDrum(drum))
+    DRUM_SAMPLES.forEach((drum) => playDrum(drum.id))
   }
 
   return {
     // State
     config: configStore.config,
-    isRecording,
-    isPlaying,
-    recordedEvents,
+    isRecording: recorder.isRecording,
+    isCountingIn: recorder.isCountingIn,
+    isPlaying: recorder.isPlaying,
+    isLooping: recorder.isLooping,
+    recordedEvents: recorder.recordedEvents,
     isAudioLoading,
     audioLoadingProgress,
     isAudioReady,
+    failedSoundCount,
     isDebugMode,
-    isMetronomeRunning,
-    metronomeBeatFlash,
-    metronomeBeatNumber,
+    isMetronomeRunning: metronome.isMetronomeRunning,
+    metronomeBeatFlash: metronome.metronomeBeatFlash,
+    metronomeBeatNumber: metronome.metronomeBeatNumber,
     // Computed
     currentTip,
 
     // Actions
     initializeAudio,
+    retryFailedSounds,
     playDrum,
     toggleHihat,
     toggleRimshot,
-    toggleRecording,
-    togglePlaying,
-    clearRecording,
+    toggleRecording: recorder.toggleRecording,
+    togglePlaying: recorder.togglePlaying,
+    toggleLooping: recorder.toggleLooping,
+    clearRecording: recorder.clearRecording,
+    exportRecordingWav: recorder.exportWav,
+    shareRecording: recorder.shareRecording,
     setOverallVolume,
     setMetronomeVolume,
     setDrumpadVolume,
     resetVolumes,
     setTheme,
     setView,
+    setCountInEnabled,
+    setHapticsEnabled,
+    triggerHaptic,
     nextTip,
     isPadActive,
     handleKeyDown,
     handleKeyUp,
     setPadHeld,
     releaseAllPads,
-    setMetronomeBpm,
-    decreaseMetronomeBpm,
-    increaseMetronomeBpm,
-    toggleMetronome,
-    stopMetronome,
+    setMetronomeBpm: metronome.setMetronomeBpm,
+    decreaseMetronomeBpm: metronome.decreaseMetronomeBpm,
+    increaseMetronomeBpm: metronome.increaseMetronomeBpm,
+    tapTempo: metronome.tapTempo,
+    toggleMetronome: metronome.toggleMetronome,
+    stopMetronome: metronome.stopMetronome,
     stopAllSounds,
     getActiveSoundCount,
     playAllSounds,

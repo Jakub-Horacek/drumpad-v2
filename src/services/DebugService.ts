@@ -33,9 +33,11 @@ class DebugService {
    * Initialize the debug service and expose methods to global scope.
    */
   constructor() {
-    // Expose debug methods to global window object for DevTools access
     this.exposeToGlobal()
   }
+
+  /** The console API; only attached to `window` in dev, or when the URL has `?debug`. */
+  private api!: DrumpadDebugInterface
 
   /**
    * Expose debug methods to the global window object for DevTools access.
@@ -43,19 +45,24 @@ class DebugService {
    * @private
    */
   private exposeToGlobal(): void {
-    // Only expose in development or when DevTools is open
-    if (typeof window !== 'undefined') {
-      window.__DRUMPAD_DEBUG__ = {
-        enableDebugMode: () => this.enableDebugMode(),
-        disableDebugMode: () => this.disableDebugMode(),
-        toggleDebugMode: () => this.toggleDebugMode(),
-        isDebugMode: () => this.isDebugMode,
-        playAllSounds: () => console.warn('🎵 Debug: playAllSounds not initialized yet'),
-        stopAllSounds: () => console.warn('🎵 Debug: stopAllSounds not initialized yet'),
-        getActiveSoundCount: () => 0,
-        latency: () => null,
-        help: () => this.showHelp(),
-      }
+    this.api = {
+      enableDebugMode: () => this.enableDebugMode(),
+      disableDebugMode: () => this.disableDebugMode(),
+      toggleDebugMode: () => this.toggleDebugMode(),
+      isDebugMode: () => this.isDebugMode,
+      playAllSounds: () => console.warn('🎵 Debug: playAllSounds not initialized yet'),
+      stopAllSounds: () => console.warn('🎵 Debug: stopAllSounds not initialized yet'),
+      getActiveSoundCount: () => 0,
+      latency: () => null,
+      help: () => this.showHelp(),
+    }
+
+    // Don't hand a debug console to every visitor of the production site
+    if (
+      typeof window !== 'undefined' &&
+      (import.meta.env.DEV || /[?&]debug\b/.test(location.search))
+    ) {
+      window.__DRUMPAD_DEBUG__ = this.api
     }
   }
 
@@ -79,6 +86,8 @@ Available commands:
 - __DRUMPAD_DEBUG__.getActiveSoundCount() - Get count of active sounds
 - __DRUMPAD_DEBUG__.latency()            - Show audio latency (base + output device)
 - __DRUMPAD_DEBUG__.help()             - Show this help
+
+On the production site, add ?debug to the URL to enable this console API.
 
 Example usage:
 __DRUMPAD_DEBUG__.enableDebugMode()
@@ -160,9 +169,7 @@ __DRUMPAD_DEBUG__.playAllSounds()
    * @param {function(): void} fn - Function to play all sounds
    */
   setPlayAllSoundsFunction(fn: () => void): void {
-    if (typeof window !== 'undefined') {
-      window.__DRUMPAD_DEBUG__.playAllSounds = fn
-    }
+    this.api.playAllSounds = fn
   }
 
   /**
@@ -171,9 +178,7 @@ __DRUMPAD_DEBUG__.playAllSounds()
    * @param {function(): void} fn - Function to stop all sounds
    */
   setStopAllSoundsFunction(fn: () => void): void {
-    if (typeof window !== 'undefined') {
-      window.__DRUMPAD_DEBUG__.stopAllSounds = fn
-    }
+    this.api.stopAllSounds = fn
   }
 
   /**
@@ -182,9 +187,16 @@ __DRUMPAD_DEBUG__.playAllSounds()
    * @param {function(): number} fn - Function to get active sound count
    */
   setGetActiveSoundCountFunction(fn: () => number): void {
-    if (typeof window !== 'undefined') {
-      window.__DRUMPAD_DEBUG__.getActiveSoundCount = fn
-    }
+    this.api.getActiveSoundCount = fn
+  }
+
+  /**
+   * Inject the audio latency report from the audio service.
+   *
+   * @param {function(): unknown} fn - Function returning latency info
+   */
+  setLatencyFunction(fn: () => unknown): void {
+    this.api.latency = fn
   }
 }
 

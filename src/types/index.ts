@@ -33,6 +33,24 @@ export interface RecordedEvent {
 /** Bumped when persisted config shape or defaults change */
 export const CONFIG_STORE_VERSION = 3
 
+/**
+ * Every sound file the app loads (`public/sounds/<TYPE>_<variant>.mp3`).
+ * Superset of the drums: closed/open hi-hat and snare/rimshot are separate samples.
+ */
+export const SOUND_TYPES = [
+  'HIHAT',
+  'HIHAT_O',
+  'SNARE',
+  'RIMSHOT',
+  'KICK',
+  'TOM1',
+  'TOM2',
+  'FLOOR',
+  'CRASH',
+  'SPLASH',
+  'RIDE',
+] as const
+
 export interface DrumPadConfig {
   /** Persisted config schema version (for migrations) */
   configVersion?: number
@@ -52,6 +70,10 @@ export interface DrumPadConfig {
   currentView: ViewMode
   /** Metronome tempo in beats per minute */
   metronomeBpm: number
+  /** Play one bar of metronome clicks before recording starts */
+  countInEnabled: boolean
+  /** Vibrate briefly on pad taps (Android; iOS Safari has no vibration API) */
+  hapticsEnabled: boolean
 }
 
 /** Minimum metronome BPM */

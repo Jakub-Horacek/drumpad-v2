@@ -122,7 +122,7 @@
       <button
         type="button"
         class="drum-toggle drum-toggle--horizontal drum-toggle--zero drum-toggle--record"
-        :class="{ 'drum-toggle--active': store.isRecording }"
+        :class="{ 'drum-toggle--active': store.isRecording || store.isCountingIn }"
         :disabled="!store.isAudioReady"
         aria-label="Start or stop recording"
         @click="store.toggleRecording()"
@@ -130,7 +130,9 @@
         <span class="drum-toggle__symbol">0</span>
         <span class="drum-toggle__text">
           <span class="drum-toggle__label">Record</span>
-          <span class="drum-toggle__state">{{ store.isRecording ? 'Stop' : 'Start' }}</span>
+          <span class="drum-toggle__state">{{
+            store.isCountingIn ? 'Count-in…' : store.isRecording ? 'Stop' : 'Start'
+          }}</span>
         </span>
       </button>
 
@@ -171,7 +173,7 @@
         :disabled="!store.isAudioReady"
         :style="padGridStyle(drum.position)"
         @play="store.playDrum($event)"
-        @hold="store.setPadHeld($event, true)"
+        @hold="onPadHold"
         @release="store.setPadHeld($event, false)"
       />
     </div>
@@ -256,6 +258,12 @@ export default defineComponent({
       return { gridRow: String(row), gridColumn: String(col) }
     }
 
+    /** Pointer went down on a pad: keep it lit while held and give haptic feedback. */
+    const onPadHold = (drumId: string) => {
+      store.setPadHeld(drumId, true)
+      store.triggerHaptic()
+    }
+
     const onBpmCommit = (event: Event) => {
       const value = Number((event.target as HTMLInputElement).value)
       if (!Number.isNaN(value)) {
@@ -273,6 +281,7 @@ export default defineComponent({
       sortedDrums,
       padGridStyle,
       onBpmCommit,
+      onPadHold,
       bpmDecreaseHold,
       bpmIncreaseHold,
       METRONOME_BPM_MIN,
