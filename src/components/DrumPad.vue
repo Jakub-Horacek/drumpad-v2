@@ -203,9 +203,7 @@
       <span class="drum-toggle__spacebar">Space</span>
       <span class="drum-toggle__text">
         <span class="drum-toggle__label">Metronome</span>
-        <span class="drum-toggle__state">{{
-          isMetronomeRunning ? 'Stop' : 'Start'
-        }}</span>
+        <span class="drum-toggle__state">{{ isMetronomeRunning ? 'Stop' : 'Start' }}</span>
       </span>
     </button>
   </div>

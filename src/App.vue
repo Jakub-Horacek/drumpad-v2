@@ -169,5 +169,4 @@ export default defineComponent({
   opacity: 0.3;
   pointer-events: none;
 }
-
 </style>

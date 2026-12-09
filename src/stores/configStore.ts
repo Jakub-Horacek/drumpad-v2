@@ -147,10 +147,7 @@ export const useConfigStore = defineStore(
      */
     function setMetronomeBpm(bpm: number): void {
       const rounded = Math.round(bpm)
-      config.value.metronomeBpm = Math.min(
-        METRONOME_BPM_MAX,
-        Math.max(METRONOME_BPM_MIN, rounded),
-      )
+      config.value.metronomeBpm = Math.min(METRONOME_BPM_MAX, Math.max(METRONOME_BPM_MIN, rounded))
     }
 
     const overallVolume = computed(() => config.value.overallVolume)

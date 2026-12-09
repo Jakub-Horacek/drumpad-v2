@@ -127,7 +127,10 @@ export const TIPS_TOUCH: TipItem[] = [
   { id: 7, text: 'Tap Play to hear your recording; tap again to stop playback' },
   { id: 8, text: 'Tap Clear to wipe the current recording' },
   { id: 9, text: 'Playback starts at your first drum hit, not when you tapped Record' },
-  { id: 10, text: 'Record, Play, and Clear sit below the bottom drum row; Hi-Hat and Snare are on the right' },
+  {
+    id: 10,
+    text: 'Record, Play, and Clear sit below the bottom drum row; Hi-Hat and Snare are on the right',
+  },
   { id: 11, text: 'Each drum has 3 sound variants for a more natural feel' },
   { id: 12, text: 'Tap multiple pads at once to layer your beats' },
   { id: 13, text: 'Settings has separate sliders for overall, metronome, and drumpad volume' },
