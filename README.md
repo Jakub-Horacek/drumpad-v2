@@ -74,7 +74,7 @@ Canonical / `og:url` / `og:image` tags, `robots.txt`'s sitemap line and `sitemap
 VITE_SITE_URL=https://your-domain.example bun run build
 ```
 
-Without it those tags are skipped (nothing is guessed). `public/og-image.png` (1200×630) is the share preview image.
+The production value (`https://drumpad-v2.vercel.app`) is committed in `.env.production`, which Vite loads automatically for `bun run build`, so no host configuration is needed; change it there if the domain changes. Without a value those tags are skipped (nothing is guessed). `public/og-image.png` (1200×630) is the share preview image.
 
 ### Debug console
 
