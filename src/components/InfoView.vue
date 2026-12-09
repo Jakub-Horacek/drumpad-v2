@@ -14,6 +14,7 @@
           <li><kbd>/</kbd> / <kbd>Numpad /</kbd> — Decrease metronome BPM</li>
           <li><kbd>*</kbd> / <kbd>Numpad *</kbd> — Increase metronome BPM</li>
           <li><kbd>Space</kbd> — Start / stop metronome</li>
+          <li><kbd>T</kbd> — Tap tempo (tap along to set the BPM)</li>
           <li><kbd>Numpad 1–9</kbd> — Play drums (matches pad layout)</li>
         </ul>
         <ul v-else class="info-list">
@@ -27,6 +28,11 @@
           <li>Tempo field — type a BPM value directly</li>
           <li>Metronome — start / stop</li>
         </ul>
+        <p class="info-section__note">
+          Below the pads: <strong>Tap tempo</strong>, <strong>Loop</strong> (repeat the recording),
+          <strong>Export WAV</strong> and <strong>Share link</strong>. Turn on the count-in in
+          Settings to get one bar of clicks before recording starts.
+        </p>
         <p v-if="!isTouchPrimary" class="info-section__note">
           Record, play, and clear are also available as on-screen buttons below the drum row.
         </p>
@@ -467,11 +473,7 @@ kbd {
 }
 
 .info-credits {
-  background: linear-gradient(
-    135deg,
-    var(--bg-secondary) 0%,
-    var(--bg-tertiary) 100%
-  );
+  background: linear-gradient(135deg, var(--bg-secondary) 0%, var(--bg-tertiary) 100%);
 }
 
 .info-credits__grid {

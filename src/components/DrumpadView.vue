@@ -8,7 +8,27 @@
             : 'Click with your mouse, or play with your numpad'
         }}
       </p>
+      <div v-if="failedSoundCount > 0" class="drumpad-view__alert" role="alert">
+        <span>
+          {{ failedSoundCount }} sound file{{ failedSoundCount === 1 ? '' : 's' }} failed to load.
+        </span>
+        <button type="button" class="drumpad-view__alert-btn" @click="$emit('retry-sounds')">
+          Retry
+        </button>
+      </div>
       <DrumPad />
+      <RecordingTools />
+      <details v-if="!isTouchPrimary" class="drumpad-view__shortcuts">
+        <summary>Keyboard shortcuts</summary>
+        <ul>
+          <li><kbd>1</kbd>–<kbd>9</kbd> / Numpad — play drums</li>
+          <li><kbd>0</kbd> record · <kbd>.</kbd> play · <kbd>Enter</kbd> clear</li>
+          <li><kbd>−</kbd> hi-hat · <kbd>+</kbd> snare/rimshot</li>
+          <li>
+            <kbd>Space</kbd> metronome · <kbd>/</kbd> <kbd>*</kbd> BPM · <kbd>T</kbd> tap tempo
+          </li>
+        </ul>
+      </details>
     </div>
 
     <div v-if="isDebugMode" class="controls">
@@ -36,6 +56,7 @@
 <script lang="ts">
 import { defineComponent } from 'vue'
 import DrumPad from './DrumPad.vue'
+import RecordingTools from './RecordingTools.vue'
 import { PlayAllIcon, StopIcon } from './ControlIcons'
 import { useTouchPrimaryDevice } from '../composables/useTouchPrimaryDevice'
 
@@ -43,6 +64,7 @@ export default defineComponent({
   name: 'DrumpadView',
   components: {
     DrumPad,
+    RecordingTools,
     StopIcon,
     PlayAllIcon,
   },
@@ -59,8 +81,12 @@ export default defineComponent({
       type: Boolean,
       required: true,
     },
+    failedSoundCount: {
+      type: Number,
+      default: 0,
+    },
   },
-  emits: ['stop-all-sounds', 'play-all-sounds'],
+  emits: ['stop-all-sounds', 'play-all-sounds', 'retry-sounds'],
 })
 </script>
 
@@ -130,6 +156,59 @@ export default defineComponent({
   }
 }
 
+.drumpad-view__alert {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.5rem 0.9rem;
+  background: var(--bg-secondary);
+  border: 1px solid var(--warning-color, #f59e0b);
+  border-radius: 0.5rem;
+  color: var(--text-primary);
+  font-size: 0.85rem;
+}
+
+.drumpad-view__alert-btn {
+  padding: 0.25rem 0.75rem;
+  background: var(--warning-color, #f59e0b);
+  color: white;
+  border: none;
+  border-radius: 0.375rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.drumpad-view__shortcuts {
+  max-width: 500px;
+  width: 100%;
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+}
+
+.drumpad-view__shortcuts summary {
+  cursor: pointer;
+  text-align: center;
+  user-select: none;
+}
+
+.drumpad-view__shortcuts ul {
+  margin: 0.5rem 0 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 0.25rem;
+  text-align: center;
+}
+
+.drumpad-view__shortcuts kbd {
+  padding: 0.05rem 0.35rem;
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  font-family: var(--font-secondary);
+  font-size: 0.75rem;
+  color: var(--text-primary);
+}
+
 .controls {
   display: flex;
   justify-content: center;
@@ -188,5 +267,4 @@ export default defineComponent({
   width: 1rem;
   height: 1rem;
 }
-
 </style>

@@ -51,6 +51,8 @@ export const useConfigStore = defineStore(
       currentTheme: 'dark',
       currentView: 'drumpad',
       metronomeBpm: METRONOME_BPM_DEFAULT,
+      countInEnabled: false,
+      hapticsEnabled: true,
     })
 
     /**
@@ -124,6 +126,9 @@ export const useConfigStore = defineStore(
       ) {
         config.value.metronomeBpm = METRONOME_BPM_DEFAULT
       }
+      // Settings added after the first release: persisted configs won't have them
+      if (typeof config.value.countInEnabled !== 'boolean') config.value.countInEnabled = false
+      if (typeof config.value.hapticsEnabled !== 'boolean') config.value.hapticsEnabled = true
     }
 
     /**
@@ -147,10 +152,15 @@ export const useConfigStore = defineStore(
      */
     function setMetronomeBpm(bpm: number): void {
       const rounded = Math.round(bpm)
-      config.value.metronomeBpm = Math.min(
-        METRONOME_BPM_MAX,
-        Math.max(METRONOME_BPM_MIN, rounded),
-      )
+      config.value.metronomeBpm = Math.min(METRONOME_BPM_MAX, Math.max(METRONOME_BPM_MIN, rounded))
+    }
+
+    function setCountInEnabled(enabled: boolean): void {
+      config.value.countInEnabled = enabled
+    }
+
+    function setHapticsEnabled(enabled: boolean): void {
+      config.value.hapticsEnabled = enabled
     }
 
     const overallVolume = computed(() => config.value.overallVolume)
@@ -175,6 +185,8 @@ export const useConfigStore = defineStore(
       toggleHihat,
       toggleRimshot,
       setMetronomeBpm,
+      setCountInEnabled,
+      setHapticsEnabled,
       migratePersistedView,
       normalizeVolumes,
     }

@@ -1,5 +1,5 @@
 <template>
-  <div v-if="isLoading" class="audio-loading-overlay">
+  <div v-if="isLoading" class="audio-loading-overlay" role="status" aria-live="polite">
     <div class="loading-content">
       <div class="loading-spinner">
         <div class="spinner"></div>
@@ -7,7 +7,14 @@
       <h2 class="loading-title">Loading Audio Samples</h2>
       <p class="loading-description">Preparing your drum kit for zero-latency performance...</p>
       <div class="progress-container">
-        <div class="progress-bar">
+        <div
+          class="progress-bar"
+          role="progressbar"
+          aria-label="Loading audio samples"
+          aria-valuemin="0"
+          aria-valuemax="100"
+          :aria-valuenow="progress"
+        >
           <div class="progress-fill" :style="{ width: `${progress}%` }"></div>
         </div>
         <span class="progress-text">{{ progress }}%</span>

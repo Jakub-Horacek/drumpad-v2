@@ -11,9 +11,14 @@
     "build-only": "vite build",
     "type-check": "vue-tsc --build",
     "lint": "eslint . --fix",
-    "format": "prettier --write src/"
+    "format": "prettier --write src/",
+    "test": "vitest run",
+    "lint:check": "eslint .",
+    "format:check": "prettier --check src/"
   },
   "dependencies": {
+    "@fontsource-variable/inter": "^5.3.1",
+    "@fontsource-variable/jetbrains-mono": "^5.3.1",
     "@vercel/analytics": "^2.0.1",
     "pinia": "^3.0.1",
     "pinia-plugin-persistedstate": "^4.5.0",
@@ -34,6 +39,7 @@
     "typescript": "~5.8.0",
     "vite": "^6.2.4",
     "vite-plugin-pwa": "^1.3.0",
+    "vitest": "^3",
     "vue-tsc": "^2.2.8"
   }
 }

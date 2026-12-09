@@ -6,9 +6,12 @@
       { 'pad-tile--active': isActive, 'pad-tile--disabled': disabled },
     ]"
     :disabled="disabled"
+    :aria-label="`${drum.name} (key ${drum.keyCode})`"
+    @pointerdown.prevent="handlePointerDown"
+    @pointerup="$emit('release', drum.id)"
+    @pointerleave="$emit('release', drum.id)"
+    @pointercancel="$emit('release', drum.id)"
     @click="handleClick"
-    @touchstart="handleTouchStart"
-    @touchend="handleTouchEnd"
   >
     <div class="pad-tile__content">
       <div class="pad-tile__key">{{ drum.keyCode }}</div>
@@ -46,51 +49,33 @@ export default defineComponent({
       default: false,
     },
   },
-  emits: ['play'],
+  emits: ['play', 'hold', 'release'],
   setup(props, { emit }) {
-    /** @type {number | null} Timeout ID for touch event handling */
-    const touchTimeout: number | null = null
-
     /**
-     * Handle click events on the drum pad.
-     * Emits a 'play' event with the drum ID if not disabled.
+     * Trigger on press (not release) to keep latency low. Pointer events cover
+     * mouse, touch and pen, and each finger gets its own event (multi-touch).
      */
-    const handleClick = () => {
+    const handlePointerDown = () => {
       if (!props.disabled) {
         emit('play', props.drum.id)
+        emit('hold', props.drum.id)
       }
     }
 
     /**
-     * Handle touch start events for mobile devices.
-     * Prevents default behavior and triggers drum sound if not disabled.
-     *
-     * @param {TouchEvent} event - The touch start event
+     * A real mouse/touch press already played on pointerdown, and the browser
+     * still sends a click afterwards (detail >= 1). Only keyboard activation
+     * (Enter/Space on a focused pad) has detail === 0, so only that plays here.
      */
-    const handleTouchStart = (event: TouchEvent) => {
-      event.preventDefault()
-      if (!props.disabled) {
+    const handleClick = (event: MouseEvent) => {
+      if (event.detail === 0 && !props.disabled) {
         emit('play', props.drum.id)
-      }
-    }
-
-    /**
-     * Handle touch end events for mobile devices.
-     * Cleans up any pending timeouts.
-     *
-     * @param {TouchEvent} event - The touch end event
-     */
-    const handleTouchEnd = (event: TouchEvent) => {
-      event.preventDefault()
-      if (touchTimeout) {
-        clearTimeout(touchTimeout)
       }
     }
 
     return {
+      handlePointerDown,
       handleClick,
-      handleTouchStart,
-      handleTouchEnd,
     }
   },
 })
@@ -109,6 +94,7 @@ export default defineComponent({
   transition: all 0.15s cubic-bezier(0.4, 0, 0.2, 1);
   overflow: hidden;
   user-select: none;
+  touch-action: none;
   -webkit-tap-highlight-color: transparent;
   min-height: 80px;
   display: flex;

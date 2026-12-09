@@ -57,6 +57,34 @@
       </div>
 
       <div class="settings-group">
+        <h3>Recording &amp; Feedback</h3>
+
+        <label class="setting-toggle">
+          <input
+            type="checkbox"
+            :checked="countInEnabled"
+            @change="$emit('count-in-change', ($event.target as HTMLInputElement).checked)"
+          />
+          <span>
+            Count-in before recording
+            <small>One bar of metronome clicks, then recording starts</small>
+          </span>
+        </label>
+
+        <label class="setting-toggle">
+          <input
+            type="checkbox"
+            :checked="hapticsEnabled"
+            @change="$emit('haptics-change', ($event.target as HTMLInputElement).checked)"
+          />
+          <span>
+            Vibrate on pad tap
+            <small>Android only — iOS Safari doesn't support vibration</small>
+          </span>
+        </label>
+      </div>
+
+      <div class="settings-group">
         <h3>Appearance</h3>
         <ThemeSelector :current-theme="currentTheme" @theme-change="handleThemeChange" />
       </div>
@@ -94,6 +122,14 @@ export default defineComponent({
       type: Number,
       required: true,
     },
+    countInEnabled: {
+      type: Boolean,
+      default: false,
+    },
+    hapticsEnabled: {
+      type: Boolean,
+      default: true,
+    },
     currentTheme: {
       type: String,
       required: true,
@@ -109,6 +145,8 @@ export default defineComponent({
     'drumpad-volume-change',
     'reset-volumes',
     'theme-change',
+    'count-in-change',
+    'haptics-change',
     'next-tip',
   ],
   setup(_, { emit }) {
@@ -182,6 +220,26 @@ export default defineComponent({
   margin-bottom: 1rem;
   color: var(--accent-color);
   font-size: 1.125rem;
+}
+
+.setting-toggle {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
+  padding: 0.5rem 0;
+  cursor: pointer;
+  color: var(--text-primary);
+}
+
+.setting-toggle input {
+  margin-top: 0.2rem;
+  accent-color: var(--accent-color);
+}
+
+.setting-toggle small {
+  display: block;
+  color: var(--text-secondary);
+  font-size: 0.8rem;
 }
 
 .setting-item {

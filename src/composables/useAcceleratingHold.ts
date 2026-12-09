@@ -27,10 +27,13 @@ export function useAcceleratingHold(action: () => void) {
   }
 
   function scheduleNext(): void {
-    timeoutId = setTimeout(() => {
-      action()
-      scheduleNext()
-    }, getHoldDelay(Date.now() - holdStart))
+    timeoutId = setTimeout(
+      () => {
+        action()
+        scheduleNext()
+      },
+      getHoldDelay(Date.now() - holdStart),
+    )
   }
 
   function startHold(): void {

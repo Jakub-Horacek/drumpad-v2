@@ -22,6 +22,8 @@
         v-if="store.config.currentView === 'drumpad'"
         :is-audio-ready="store.isAudioReady"
         :is-debug-mode="store.isDebugMode"
+        :failed-sound-count="store.failedSoundCount"
+        @retry-sounds="store.retryFailedSounds"
         @stop-all-sounds="store.stopAllSounds"
         @play-all-sounds="store.playAllSounds"
       />
@@ -32,12 +34,16 @@
         :overall-volume="configStore.overallVolume"
         :metronome-volume="configStore.metronomeVolume"
         :drumpad-volume="configStore.drumpadVolume"
+        :count-in-enabled="store.config.countInEnabled"
+        :haptics-enabled="store.config.hapticsEnabled"
         :current-theme="store.config.currentTheme"
         :current-tip="store.currentTip"
         @overall-volume-change="store.setOverallVolume"
         @metronome-volume-change="store.setMetronomeVolume"
         @drumpad-volume-change="store.setDrumpadVolume"
         @reset-volumes="store.resetVolumes"
+        @count-in-change="store.setCountInEnabled"
+        @haptics-change="store.setHapticsEnabled"
         @theme-change="store.setTheme"
         @next-tip="store.nextTip"
       />
@@ -97,10 +103,17 @@ export default defineComponent({
       store.handleKeyDown(event)
     }
 
+    const handleKeyUp = (event: KeyboardEvent) => {
+      store.handleKeyUp(event)
+    }
+
     onMounted(async () => {
       configStore.normalizeVolumes()
       await store.initializeAudio()
       window.addEventListener('keydown', handleKeyDown)
+      window.addEventListener('keyup', handleKeyUp)
+      // Don't leave pads lit if the window loses focus while a key is held
+      window.addEventListener('blur', store.releaseAllPads)
 
       // Initialize Vercel Analytics
       inject()
@@ -117,6 +130,8 @@ export default defineComponent({
 
     onUnmounted(() => {
       window.removeEventListener('keydown', handleKeyDown)
+      window.removeEventListener('keyup', handleKeyUp)
+      window.removeEventListener('blur', store.releaseAllPads)
     })
 
     return {
@@ -160,5 +175,4 @@ export default defineComponent({
   opacity: 0.3;
   pointer-events: none;
 }
-
 </style>

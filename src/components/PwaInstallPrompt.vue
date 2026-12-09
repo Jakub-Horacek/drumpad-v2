@@ -1,7 +1,11 @@
 <template>
   <div v-if="installMode !== 'hidden'" class="pwa-install" :class="`pwa-install--${installMode}`">
     <template v-if="installMode === 'native'">
-      <button type="button" class="pwa-install__action pwa-install__action--primary" @click="promptNativeInstall">
+      <button
+        type="button"
+        class="pwa-install__action pwa-install__action--primary"
+        @click="promptNativeInstall"
+      >
         Install app
       </button>
     </template>
